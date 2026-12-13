@@ -1,33 +1,47 @@
 <script lang="ts">
-	import { onMount, onDestroy } from 'svelte';
-	import { db } from '#lib/db.js';
+	import { onMount, onDestroy, untrack } from 'svelte';
+	import { db, type Drawing, type Memo } from '#lib/db.js';
 	import { createAutosave, type SaveStatus } from '#lib/autosave.js';
+	import PageTabs from '#lib/PageTabs.svelte';
 
 	let activeTab = $state<'text' | 'canvas'>('text');
 	let isLoading = $state(true);
-
-	let title = $state('');
-	let content = $state('');
 	let loadFailed = $state(false);
 	let saveStatus = $state<SaveStatus>('idle');
 
-	const autosave = createAutosave(saveMemo, {
+	// ---- テキストメモ ----
+	let memos = $state<Memo[]>([]);
+	let currentMemoId = $state<number>();
+	const memoIndex = $derived(memos.findIndex((m) => m.id === currentMemoId));
+	// 変更があって未保存のメモの id(保存先を「編集したページ」に限定するため)
+	// 画面の表示には使わないので、リアクティブにはしない
+	// eslint-disable-next-line svelte/prefer-svelte-reactivity
+	const dirtyMemoIds = new Set<number>();
+
+	const autosave = createAutosave(saveDirtyMemos, {
 		onStatus: (status) => (saveStatus = status)
 	});
 
+	// ---- お絵描きボード ----
+	let drawings = $state<Drawing[]>([]);
+	let currentDrawingId = $state<number>();
 	let canvas = $state<HTMLCanvasElement | null>(null);
 	let ctx: CanvasRenderingContext2D | null = null;
 	let isDrawing = false;
+	// キャンバスの保存と削除を、呼んだ順に 1 つずつ実行するためのキュー
+	let drawingQueue: Promise<unknown> = Promise.resolve();
 
 	onMount(async () => {
 		try {
-			const savedMemo = await db.memos.get(1);
-			if (savedMemo) {
-				title = savedMemo.title;
-				content = savedMemo.content;
-			}
+			memos = await db.memos.toArray();
+			if (memos.length === 0) memos = [await createMemo()];
+			currentMemoId = memos[0].id;
+
+			drawings = await db.drawings.toArray();
+			if (drawings.length === 0) drawings = [await createDrawing()];
+			currentDrawingId = drawings[0].id;
 		} catch (error) {
-			// 読み込めていない状態で保存すると、保存済みのメモを空で上書きしてしまうので保存しない
+			// 読み込めていない状態で保存すると、保存済みのデータを上書きしてしまうので保存しない
 			loadFailed = true;
 			console.error('データの読み込みに失敗しました:', error);
 		} finally {
@@ -39,63 +53,113 @@
 		void autosave.flush();
 	});
 
+	// ---- テキストメモの保存・ページ操作 ----
+
+	async function createMemo(): Promise<Memo> {
+		const memo = { title: '', content: '' };
+		const id = await db.memos.add(memo);
+		return { id, ...memo };
+	}
+
+	async function saveDirtyMemos() {
+		const targets = memos.filter((m) => dirtyMemoIds.has(m.id)).map((m) => $state.snapshot(m));
+		dirtyMemoIds.clear();
+		try {
+			await db.memos.bulkPut(targets);
+		} catch (error) {
+			// 失敗したら次の保存でやり直す
+			for (const m of targets) dirtyMemoIds.add(m.id);
+			throw error;
+		}
+	}
+
 	function handleInput() {
-		if (!loadFailed) autosave.schedule();
+		if (loadFailed || currentMemoId === undefined) return;
+		dirtyMemoIds.add(currentMemoId);
+		autosave.schedule();
 	}
 
-	// タブが裏に回ったときやページを離れるときは、待たずに保存する(スマホでタブが破棄される前に保存するため)
-	function handleVisibilityChange() {
-		if (document.visibilityState === 'hidden') void autosave.flush();
+	async function addMemo() {
+		try {
+			const memo = await createMemo();
+			memos.push(memo);
+			currentMemoId = memo.id;
+		} catch (error) {
+			console.error('ページの作成に失敗しました:', error);
+			alert('ページを作成できませんでした');
+		}
 	}
 
-	function handlePageHide() {
-		void autosave.flush();
+	async function removeMemo() {
+		const index = memoIndex;
+		const memo = memos[index];
+		if (!memo || memos.length <= 1) return;
+		if (!confirm(`『${memoLabel(memo)}』を削除しますか?この操作は元に戻せません`)) return;
+
+		// 削除したページが、あとから保存されて復活しないようにする
+		dirtyMemoIds.delete(memo.id);
+		await autosave.flush(); // 実行中の保存があれば終わるのを待つ
+		try {
+			await db.memos.delete(memo.id);
+		} catch (error) {
+			console.error('ページの削除に失敗しました:', error);
+			alert('ページを削除できませんでした');
+			return;
+		}
+		memos.splice(index, 1);
+		currentMemoId = (memos[index] ?? memos[index - 1]).id;
+	}
+
+	function memoLabel(memo: Memo) {
+		return memo.title.trim() || '無題';
+	}
+
+	// ---- お絵描きボードの保存・ページ操作 ----
+
+	async function createDrawing(): Promise<Drawing> {
+		const drawing = { canvasData: '' };
+		const id = await db.drawings.add(drawing);
+		return { id, ...drawing };
+	}
+
+	function enqueueDrawingTask<T>(task: () => Promise<T>): Promise<T> {
+		const result = drawingQueue.then(task);
+		drawingQueue = result.catch(() => {});
+		return result;
 	}
 
 	$effect(() => {
-		if (activeTab === 'canvas' && canvas) {
-			ctx = canvas.getContext('2d');
-			if (ctx) {
-				ctx.strokeStyle = '#000000';
-				ctx.lineWidth = 3;
-				ctx.lineCap = 'round';
-				ctx.lineJoin = 'round';
-			}
-			db.drawings.get(1).then((savedCanvas) => {
-				if (savedCanvas && savedCanvas.canvasData && ctx) {
-					const img = new Image();
-					img.src = savedCanvas.canvasData;
-					img.onload = () => ctx?.drawImage(img, 0, 0);
-				}
-			});
-		}
+		// タブ・キャンバス・選択中のページが変わったときだけ読み込み直す
+		// (絵のデータの変化には反応しない。線を描くたびに描き直さないため)
+		if (activeTab !== 'canvas' || !canvas || currentDrawingId === undefined) return;
+		const id = currentDrawingId;
+		const data = untrack(() => drawings.find((d) => d.id === id)?.canvasData);
+		if (data === undefined) return;
+
+		const context = canvas.getContext('2d');
+		ctx = context;
+		if (!context) return;
+		context.clearRect(0, 0, canvas.width, canvas.height);
+		context.strokeStyle = '#000000';
+		context.lineWidth = 3;
+		context.lineCap = 'round';
+		context.lineJoin = 'round';
+
+		if (!data) return;
+		let cancelled = false;
+		const img = new Image();
+		img.onload = () => {
+			// 読み込み中に別のページへ切り替えていたら描かない
+			if (!cancelled) context.drawImage(img, 0, 0);
+		};
+		img.src = data;
+		return () => {
+			cancelled = true;
+		};
 	});
 
-	function handleKeydown(event: KeyboardEvent) {
-		//MacのCommandキー(metaKey)またはWindows/LinuxのCtrlキー(ctrlKey)が押されていて、かつ「S」キーの場合
-		if ((event.ctrlKey || event.metaKey) && event.key === 's') {
-			event.preventDefault(); //ブラウザ標準の「名前を付けて保存」を禁止
-			void autosave.flush();
-		}
-	}
-
-	async function saveMemo() {
-		await db.memos.put({
-			id: 1,
-			title,
-			content
-		});
-	}
-
-	const saveStatusLabel: Record<SaveStatus, string> = {
-		idle: '',
-		pending: '保存中…',
-		saving: '保存中…',
-		saved: '保存済み',
-		error: '保存に失敗しました'
-	};
-
 	function startDrawing(e: MouseEvent | TouchEvent) {
+		if (loadFailed) return;
 		isDrawing = true;
 		draw(e);
 	}
@@ -104,7 +168,7 @@
 		if (isDrawing) {
 			isDrawing = false;
 			ctx?.beginPath();
-			saveCanvasData();
+			void saveCanvasData();
 		}
 	}
 
@@ -123,31 +187,85 @@
 		ctx.moveTo(x, y);
 	}
 
-	async function saveCanvasData() {
-		if (!canvas) return;
-
-		try {
-			const dataUrl = canvas.toDataURL();
-			await db.drawings.put({
-				id: 1,
-				canvasData: dataUrl
-			});
-			console.log('キャンバスデータが保存されました');
-		} catch (error) {
+	function setDrawingData(id: number, canvasData: string) {
+		// 画面上のデータを先に更新し、DB への書き込みはキューで順番に行う
+		const drawing = drawings.find((d) => d.id === id);
+		if (drawing) drawing.canvasData = canvasData;
+		return enqueueDrawingTask(() => db.drawings.put({ id, canvasData })).catch((error) => {
 			console.error('キャンバスデータの保存に失敗しました:', error);
-		}
+		});
+	}
+
+	async function saveCanvasData() {
+		if (!canvas || currentDrawingId === undefined) return;
+		await setDrawingData(currentDrawingId, canvas.toDataURL());
 	}
 
 	async function clearCanvas() {
-		if (!canvas || !ctx) return;
-
+		if (!canvas || !ctx || currentDrawingId === undefined || loadFailed) return;
 		ctx.clearRect(0, 0, canvas.width, canvas.height);
-		await db.drawings.put({
-			id: 1,
-			canvasData: ''
-		});
-		console.log('キャンバスをクリアしました');
+		await setDrawingData(currentDrawingId, '');
 	}
+
+	async function addDrawing() {
+		try {
+			const drawing = await enqueueDrawingTask(createDrawing);
+			drawings.push(drawing);
+			currentDrawingId = drawing.id;
+		} catch (error) {
+			console.error('ページの作成に失敗しました:', error);
+			alert('ページを作成できませんでした');
+		}
+	}
+
+	async function removeDrawing() {
+		const index = drawings.findIndex((d) => d.id === currentDrawingId);
+		const drawing = drawings[index];
+		if (!drawing || drawings.length <= 1) return;
+		if (!confirm(`『${drawingLabel(index)}』を削除しますか?この操作は元に戻せません`)) return;
+
+		try {
+			// 先に呼ばれた保存が終わってから削除する(削除後に保存されて復活しないように)
+			await enqueueDrawingTask(() => db.drawings.delete(drawing.id));
+		} catch (error) {
+			console.error('ページの削除に失敗しました:', error);
+			alert('ページを削除できませんでした');
+			return;
+		}
+		drawings.splice(index, 1);
+		currentDrawingId = (drawings[index] ?? drawings[index - 1]).id;
+	}
+
+	function drawingLabel(index: number) {
+		return `ボード ${index + 1}`;
+	}
+
+	// ---- 共通 ----
+
+	// タブが裏に回ったときやページを離れるときは、待たずに保存する(スマホでタブが破棄される前に保存するため)
+	function handleVisibilityChange() {
+		if (document.visibilityState === 'hidden') void autosave.flush();
+	}
+
+	function handlePageHide() {
+		void autosave.flush();
+	}
+
+	function handleKeydown(event: KeyboardEvent) {
+		//MacのCommandキー(metaKey)またはWindows/LinuxのCtrlキー(ctrlKey)が押されていて、かつ「S」キーの場合
+		if ((event.ctrlKey || event.metaKey) && event.key === 's') {
+			event.preventDefault(); //ブラウザ標準の「名前を付けて保存」を禁止
+			void autosave.flush();
+		}
+	}
+
+	const saveStatusLabel: Record<SaveStatus, string> = {
+		idle: '',
+		pending: '保存中…',
+		saving: '保存中…',
+		saved: '保存済み',
+		error: '保存に失敗しました'
+	};
 </script>
 
 <svelte:window onkeydown={handleKeydown} onpagehide={handlePageHide} />
@@ -169,26 +287,44 @@
 	</nav>
 
 	{#if activeTab === 'text'}
+		<PageTabs
+			pages={memos.map((m) => ({ id: m.id, label: memoLabel(m) }))}
+			currentId={currentMemoId}
+			disabled={loadFailed}
+			onselect={(id) => (currentMemoId = id)}
+			onadd={addMemo}
+			onremove={removeMemo}
+		/>
 		<main class="word-container">
 			<p class="save-status" class:error={loadFailed || saveStatus === 'error'} aria-live="polite">
 				{loadFailed ? '読み込みに失敗したため、保存していません' : saveStatusLabel[saveStatus]}
 			</p>
-			<input
-				type="text"
-				bind:value={title}
-				oninput={handleInput}
-				placeholder="無題のドキュメント"
-				class="word-title"
-			/>
-			<hr class="word-divider" />
-			<textarea
-				bind:value={content}
-				oninput={handleInput}
-				placeholder="ここにメモを入力..."
-				class="word-body"
-			></textarea>
+			{#if memoIndex !== -1}
+				<input
+					type="text"
+					bind:value={memos[memoIndex].title}
+					oninput={handleInput}
+					placeholder="無題のドキュメント"
+					class="word-title"
+				/>
+				<hr class="word-divider" />
+				<textarea
+					bind:value={memos[memoIndex].content}
+					oninput={handleInput}
+					placeholder="ここにメモを入力..."
+					class="word-body"
+				></textarea>
+			{/if}
 		</main>
 	{:else}
+		<PageTabs
+			pages={drawings.map((d, i) => ({ id: d.id, label: drawingLabel(i) }))}
+			currentId={currentDrawingId}
+			disabled={loadFailed}
+			onselect={(id) => (currentDrawingId = id)}
+			onadd={addDrawing}
+			onremove={removeDrawing}
+		/>
 		<main class="canvas-container">
 			<div class="toolbar">
 				<button onclick={clearCanvas} class="clear-btn">クリア</button>
