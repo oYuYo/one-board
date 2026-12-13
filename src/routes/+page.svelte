@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { onMount, onDestroy } from 'svelte';
-	import { db } from '$lib/db';
+	import { db } from '#lib/db.js';
 
 	let activeTab = $state<'text' | 'canvas'>('text');
 	let isLoading = $state(true);
