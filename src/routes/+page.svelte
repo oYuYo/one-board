@@ -4,13 +4,13 @@
 
 	let activeTab = $state<'text' | 'canvas'>('text');
 	let isLoading = $state(true);
-	
+
 	let title = $state('');
 	let content = $state('');
 	let timerId: ReturnType<typeof setInterval> | undefined = undefined;
 
 	let canvas = $state<HTMLCanvasElement | null>(null);
-	let ctx : CanvasRenderingContext2D | null = null;
+	let ctx: CanvasRenderingContext2D | null = null;
 	let isDrawing = false;
 
 	onMount(async () => {
@@ -35,9 +35,9 @@
 	});
 
 	$effect(() => {
-		if (activeTab === 'canvas' && canvas){
+		if (activeTab === 'canvas' && canvas) {
 			ctx = canvas.getContext('2d');
-			if (ctx){
+			if (ctx) {
 				ctx.strokeStyle = '#000000';
 				ctx.lineWidth = 3;
 				ctx.lineCap = 'round';
@@ -52,7 +52,6 @@
 			});
 		}
 	});
-
 
 	function handleKeydown(event: KeyboardEvent) {
 		//MacのCommandキー(metaKey)またはWindows/LinuxのCtrlキー(ctrlKey)が押されていて、かつ「S」キーの場合
@@ -80,15 +79,15 @@
 		draw(e);
 	}
 
-	function stopDrawing(){
-		if (isDrawing){
+	function stopDrawing() {
+		if (isDrawing) {
 			isDrawing = false;
 			ctx?.beginPath();
 			saveCanvasData();
 		}
 	}
 
-	function draw(e: MouseEvent | TouchEvent){
+	function draw(e: MouseEvent | TouchEvent) {
 		if (!isDrawing || !canvas || !ctx) return;
 
 		let clientX = 'touches' in e ? e.touches[0].clientX : e.clientX;
@@ -103,7 +102,7 @@
 		ctx.moveTo(x, y);
 	}
 
-	async function saveCanvasData(){
+	async function saveCanvasData() {
 		if (!canvas) return;
 
 		try {
@@ -118,7 +117,7 @@
 		}
 	}
 
-	async function clearCanvas(){
+	async function clearCanvas() {
 		if (!canvas || !ctx) return;
 
 		ctx.clearRect(0, 0, canvas.width, canvas.height);
@@ -128,7 +127,6 @@
 		});
 		console.log('キャンバスをクリアしました');
 	}
-
 </script>
 
 <svelte:window onkeydown={handleKeydown} />
@@ -138,22 +136,31 @@
 	<p>Loading...</p>
 {:else}
 	<nav class="tab-bar">
-		<button onclick={() => activeTab = 'text'} class='tab-btn' class:active={activeTab === 'text'}>テキストメモ</button>
-		<button onclick={() => activeTab = 'canvas'} class='tab-btn' class:active={activeTab === 'canvas'}>お絵描きボード</button>
+		<button onclick={() => (activeTab = 'text')} class="tab-btn" class:active={activeTab === 'text'}
+			>テキストメモ</button
+		>
+		<button
+			onclick={() => (activeTab = 'canvas')}
+			class="tab-btn"
+			class:active={activeTab === 'canvas'}>お絵描きボード</button
+		>
 	</nav>
 
 	{#if activeTab === 'text'}
-		<main class='word-container'>
-			<input type='text' bind:value={title} placeholder='無題のドキュメント' class='word-title' />
-			<hr class='word-divider' />
-			<textarea bind:value={content} placeholder='ここにメモを入力...' class='word-body'></textarea>
+		<main class="word-container">
+			<input type="text" bind:value={title} placeholder="無題のドキュメント" class="word-title" />
+			<hr class="word-divider" />
+			<textarea bind:value={content} placeholder="ここにメモを入力..." class="word-body"></textarea>
 		</main>
 	{:else}
-		<main class='canvas-container'>
-			<div class='toolbar'>
-				<button onclick={clearCanvas} class='clear-btn'>クリア</button>
+		<main class="canvas-container">
+			<div class="toolbar">
+				<button onclick={clearCanvas} class="clear-btn">クリア</button>
 			</div>
-			<canvas bind:this={canvas} width=800 height=600
+			<canvas
+				bind:this={canvas}
+				width="800"
+				height="600"
 				onmousedown={startDrawing}
 				onmouseup={stopDrawing}
 				onmouseleave={stopDrawing}
@@ -161,7 +168,8 @@
 				ontouchstart={startDrawing}
 				ontouchend={stopDrawing}
 				ontouchmove={draw}
-				class='drawing-canvas'></canvas>
+				class="drawing-canvas"
+			></canvas>
 		</main>
 	{/if}
 {/if}
@@ -212,7 +220,7 @@
 		display: flex;
 		flex-direction: column;
 		align-items: center;
-		padding: 20px; 
+		padding: 20px;
 	}
 	.toolbar {
 		display: flex;
@@ -230,8 +238,7 @@
 		cursor: pointer;
 		font-weight: bold;
 	}
-	.drawing-canvas 
-	{
+	.drawing-canvas {
 		background-color: #ffffff;
 		border: 1px solid #ccc;
 		box-shadow: 0 4px 10px rgba(0, 0, 0, 0.1);
