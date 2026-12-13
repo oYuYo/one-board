@@ -276,14 +276,20 @@
 	<p>Loading...</p>
 {:else}
 	<nav class="tab-bar">
-		<button onclick={() => (activeTab = 'text')} class="tab-btn" class:active={activeTab === 'text'}
-			>テキストメモ</button
+		<button
+			onclick={() => (activeTab = 'text')}
+			class="tab-btn"
+			class:active={activeTab === 'text'}
 		>
+			テキストメモ
+		</button>
 		<button
 			onclick={() => (activeTab = 'canvas')}
 			class="tab-btn"
-			class:active={activeTab === 'canvas'}>お絵描きボード</button
+			class:active={activeTab === 'canvas'}
 		>
+			お絵描きボード
+		</button>
 	</nav>
 
 	{#if activeTab === 'text'}
@@ -312,8 +318,7 @@
 					bind:value={memos[memoIndex].content}
 					oninput={handleInput}
 					placeholder="ここにメモを入力..."
-					class="word-body"
-				></textarea>
+					class="word-body"></textarea>
 			{/if}
 		</main>
 	{:else}
