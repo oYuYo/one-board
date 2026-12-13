@@ -24,8 +24,10 @@
 			class="page-tab"
 			class:active={page.id === currentId}
 			aria-selected={page.id === currentId}
-			onclick={() => onselect(page.id)}>{page.label}</button
+			onclick={() => onselect(page.id)}
 		>
+			{page.label}
+		</button>
 	{/each}
 	<button
 		type="button"
@@ -33,16 +35,20 @@
 		aria-label="ページを追加"
 		title="ページを追加"
 		{disabled}
-		onclick={onadd}>+</button
+		onclick={onadd}
 	>
+		+
+	</button>
 	<button
 		type="button"
 		class="page-action"
 		aria-label="ページを削除"
 		title="ページを削除"
 		disabled={disabled || pages.length <= 1}
-		onclick={onremove}>-</button
+		onclick={onremove}
 	>
+		-
+	</button>
 </div>
 
 <style>
