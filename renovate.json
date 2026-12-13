@@ -1,4 +1,15 @@
 {
 	"$schema": "https://docs.renovatebot.com/renovate-schema.json",
-	"extends": ["config:recommended"]
+	"extends": ["config:recommended"],
+	"minimumReleaseAge": "1 day",
+	"packageRules": [
+		{
+			"description": "パッチ・マイナー更新は 1 つの PR にまとめ、CI が通ったら自動でマージする(0.x はマイナー更新でも互換性が壊れることがあるので除く)",
+			"matchUpdateTypes": ["minor", "patch"],
+			"matchCurrentVersion": "!/^v?0\\./",
+			"groupName": "non-major dependencies",
+			"groupSlug": "non-major",
+			"automerge": true
+		}
+	]
 }
