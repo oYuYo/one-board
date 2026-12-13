@@ -1,13 +1,19 @@
 <script lang="ts">
 	import { onMount, onDestroy } from 'svelte';
 	import { db } from '#lib/db.js';
+	import { createAutosave, type SaveStatus } from '#lib/autosave.js';
 
 	let activeTab = $state<'text' | 'canvas'>('text');
 	let isLoading = $state(true);
 
 	let title = $state('');
 	let content = $state('');
-	let timerId: ReturnType<typeof setInterval> | undefined = undefined;
+	let loadFailed = $state(false);
+	let saveStatus = $state<SaveStatus>('idle');
+
+	const autosave = createAutosave(saveMemo, {
+		onStatus: (status) => (saveStatus = status)
+	});
 
 	let canvas = $state<HTMLCanvasElement | null>(null);
 	let ctx: CanvasRenderingContext2D | null = null;
@@ -20,8 +26,9 @@
 				title = savedMemo.title;
 				content = savedMemo.content;
 			}
-			timerId = setInterval(saveMemo, 60000);
 		} catch (error) {
+			// 読み込めていない状態で保存すると、保存済みのメモを空で上書きしてしまうので保存しない
+			loadFailed = true;
 			console.error('データの読み込みに失敗しました:', error);
 		} finally {
 			isLoading = false;
@@ -29,10 +36,21 @@
 	});
 
 	onDestroy(() => {
-		if (timerId !== undefined) {
-			clearInterval(timerId);
-		}
+		void autosave.flush();
 	});
+
+	function handleInput() {
+		if (!loadFailed) autosave.schedule();
+	}
+
+	// タブが裏に回ったときやページを離れるときは、待たずに保存する(スマホでタブが破棄される前に保存するため)
+	function handleVisibilityChange() {
+		if (document.visibilityState === 'hidden') void autosave.flush();
+	}
+
+	function handlePageHide() {
+		void autosave.flush();
+	}
 
 	$effect(() => {
 		if (activeTab === 'canvas' && canvas) {
@@ -57,22 +75,25 @@
 		//MacのCommandキー(metaKey)またはWindows/LinuxのCtrlキー(ctrlKey)が押されていて、かつ「S」キーの場合
 		if ((event.ctrlKey || event.metaKey) && event.key === 's') {
 			event.preventDefault(); //ブラウザ標準の「名前を付けて保存」を禁止
-			saveMemo();
+			void autosave.flush();
 		}
 	}
 
 	async function saveMemo() {
-		try {
-			await db.memos.put({
-				id: 1,
-				title,
-				content
-			});
-			console.log('データが保存されました');
-		} catch (error) {
-			console.error('データの保存に失敗しました:', error);
-		}
+		await db.memos.put({
+			id: 1,
+			title,
+			content
+		});
 	}
+
+	const saveStatusLabel: Record<SaveStatus, string> = {
+		idle: '',
+		pending: '保存中…',
+		saving: '保存中…',
+		saved: '保存済み',
+		error: '保存に失敗しました'
+	};
 
 	function startDrawing(e: MouseEvent | TouchEvent) {
 		isDrawing = true;
@@ -129,7 +150,8 @@
 	}
 </script>
 
-<svelte:window onkeydown={handleKeydown} />
+<svelte:window onkeydown={handleKeydown} onpagehide={handlePageHide} />
+<svelte:document onvisibilitychange={handleVisibilityChange} />
 
 <h1>One Board</h1>
 {#if isLoading}
@@ -148,9 +170,23 @@
 
 	{#if activeTab === 'text'}
 		<main class="word-container">
-			<input type="text" bind:value={title} placeholder="無題のドキュメント" class="word-title" />
+			<p class="save-status" class:error={loadFailed || saveStatus === 'error'} aria-live="polite">
+				{loadFailed ? '読み込みに失敗したため、保存していません' : saveStatusLabel[saveStatus]}
+			</p>
+			<input
+				type="text"
+				bind:value={title}
+				oninput={handleInput}
+				placeholder="無題のドキュメント"
+				class="word-title"
+			/>
 			<hr class="word-divider" />
-			<textarea bind:value={content} placeholder="ここにメモを入力..." class="word-body"></textarea>
+			<textarea
+				bind:value={content}
+				oninput={handleInput}
+				placeholder="ここにメモを入力..."
+				class="word-body"
+			></textarea>
 		</main>
 	{:else}
 		<main class="canvas-container">
@@ -189,6 +225,16 @@
 		box-shadow: 0 0 10px rgba(0, 0, 0, 0.1);
 		display: flex;
 		flex-direction: column;
+	}
+	.save-status {
+		margin: 0 0 8px;
+		min-height: 1.2em;
+		font-size: 12px;
+		color: #888;
+		text-align: right;
+	}
+	.save-status.error {
+		color: #d33;
 	}
 	.word-title {
 		font-size: 24px;
