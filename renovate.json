@@ -10,6 +10,12 @@
 			"groupName": "non-major dependencies",
 			"groupSlug": "non-major",
 			"automerge": true
+		},
+		{
+			"description": "TypeScript のメジャー更新は PR を作らず、Dependency Dashboard で承認してから作る(TS 7 は typescript-eslint などがまだ対応していないため)",
+			"matchPackageNames": ["typescript"],
+			"matchUpdateTypes": ["major"],
+			"dependencyDashboardApproval": true
 		}
 	]
 }
