@@ -439,13 +439,17 @@
 		margin-bottom: 20px;
 	}
 	button.tab-btn {
-		background-color: #4d4dff;
-		color: white;
-		border: none;
+		background-color: #ffffff;
+		color: #4d4dff;
+		border: 1px solid #4d4dff;
 		padding: 8px 16px;
 		border-radius: 4px;
 		cursor: pointer;
 		font-weight: bold;
 		margin-right: 20px;
+	}
+	button.tab-btn.active {
+		background-color: #4d4dff;
+		color: white;
 	}
 </style>
